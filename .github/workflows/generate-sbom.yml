@@ -5,10 +5,11 @@ on:
 
 jobs:
   build:
-    name: Build
+    name: Generate and upload SBOM
     runs-on: ubuntu-latest
-    outputs:
-      project-version: ${{ steps.build.outputs.PROJECT_VERSION }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -16,28 +17,21 @@ jobs:
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: 'temurin'
-          java-version: 21
+          java-version: 25
           cache: 'maven'
       - name: Build
         id: build
         run: |
-          ./mvnw -B -ntp clean package -Psbom
+          ./mvnw -B -ntp -DskipTests -Dplatform=2026-09 -Psbom clean package
           VERSION=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout 2> /dev/null | sed -e 's/-SNAPSHOT//')
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            VERSION="${VERSION}@dev"
+          fi
           echo "PROJECT_VERSION=$VERSION" >> $GITHUB_OUTPUT
-          mv releng/org.eclipse.gmf.runtime.repository/target/bom.json bom.json
+          mv releng/org.eclipse.gmf.runtime.repository/target/bom.json gmf-runtime-bom.json
       - name: Upload sbom
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: eclipse-csi/workflows/upload-sbom@3d34535001cf5d48ba1e763e9b2a6fa79013d4d5 # main
         with:
-          name: sbom
-          path: bom.json
-
-  store-sbom-data: # stores sbom and metadata in a predefined format for otterdog to pick up
-    needs: ['build']
-    uses: eclipse-csi/workflows/.github/workflows/store-sbom-data.yml@main
-    if: ${{ false }}
-    with:
-      projectName: 'GMF Runtime'
-      projectVersion: ${{ needs.build.outputs.project-version }}
-      bomArtifact: 'sbom'
-      bomFilename: 'bom.json'
-      parentProject: 'TBD'
+          sbom-file: gmf-runtime-bom.json
+          product-name: 'gmf-runtime'
+          product-version: ${{ steps.build.outputs.PROJECT_VERSION }}
